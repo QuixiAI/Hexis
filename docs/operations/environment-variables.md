@@ -140,6 +140,7 @@ that name during setup. Weather requires no credential.
 |----------|-------------|
 | `TAVILY_API_KEY` | Tavily search API key |
 | `BRAVE_SEARCH_API_KEY` | Brave Search API key |
+| `SPECSTREAM_API_KEY` | SpecStream search API key |
 | `SEARXNG_URL` | SearXNG base URL for self-hosted no-key web search |
 | `FIRECRAWL_API_KEY` | Firecrawl scraping API key |
 | `HUBSPOT_API_KEY` | HubSpot CRM API key |

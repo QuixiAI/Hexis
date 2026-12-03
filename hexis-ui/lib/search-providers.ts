@@ -40,6 +40,14 @@ export const SEARCH_PROVIDERS = [
     hint: "Web search with no key required. Optionally provide KEENABLE_API_KEY for higher limits.",
   },
   {
+    id: "specstream",
+    credential_key: "specstream",
+    credential_env: "SPECSTREAM_API_KEY",
+    label: "SpecStream",
+    requires_credential: true,
+    hint: "SpecStream web search API. Provide SPECSTREAM_API_KEY or a direct key.",
+  },
+  {
     id: "searxng",
     label: "SearXNG",
     requires_credential: false,

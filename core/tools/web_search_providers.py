@@ -7,6 +7,7 @@ availability, keyless fallback, and result normalization belong here.
 from __future__ import annotations
 
 import html
+import json
 import logging
 import os
 import re
@@ -448,6 +449,106 @@ class KeenableSearchProvider(WebSearchProvider):
         )
 
 
+class SpecStreamSearchProvider(WebSearchProvider):
+    """SpecStream web search. Keyed and opt-in.
+
+    It joins the automatic chain only when a SpecStream key is configured
+    (``SPECSTREAM_API_KEY`` or ``api_keys.specstream``), after the other keyed
+    providers and before SearXNG.
+    """
+
+    id = "specstream"
+    label = "SpecStream"
+    requires_credential = True
+    credential_hint = "Set SPECSTREAM_API_KEY or configure api_keys.specstream."
+    _ENDPOINT = "https://api.specstream.ai/v1/web-search"
+
+    def _api_key(self, config: ToolsConfig) -> str | None:
+        return _resolve_api_key(config, "specstream") or _env("SPECSTREAM_API_KEY")
+
+    def is_available(self, config: ToolsConfig) -> bool:
+        return bool(self._api_key(config))
+
+    async def search(
+        self,
+        *,
+        query: str,
+        max_results: int,
+        config: ToolsConfig,
+    ) -> WebSearchResponse:
+        api_key = self._api_key(config)
+        if not api_key:
+            raise WebSearchProviderError(self.credential_hint, ToolErrorType.MISSING_CONFIG)
+
+        started = time.monotonic()
+        try:
+            data = await request_json(
+                "specstream",
+                "GET",
+                self._ENDPOINT,
+                headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+                params={"q": query, "num": max(1, min(int(max_results), 20)), "speed": "fast"},
+                timeout=30.0,
+                attempts=3,
+                max_delay=15.0,
+            )
+        except IntegrationHttpError as exc:
+            _raise_web_search_error("SpecStream", _with_specstream_error_message(exc))
+        payload = data.get("data") if isinstance(data, dict) else None
+        sources = payload.get("sources") if isinstance(payload, dict) else None
+        if not isinstance(sources, list):
+            raise WebSearchProviderError(
+                "SpecStream returned an invalid search response. Try again or choose another web search provider.",
+                ToolErrorType.HTTP_ERROR,
+            )
+        results = []
+        for item in sources:
+            if not isinstance(item, dict) or not item.get("url"):
+                continue
+            highlights = item.get("highlights")
+            snippet = item.get("snippet") or (
+                " ".join(str(part) for part in highlights if part) if isinstance(highlights, list) else ""
+            )
+            results.append(
+                WebSearchResult(
+                    title=str(item.get("title") or ""),
+                    url=str(item["url"]),
+                    snippet=str(snippet or "")[:500],
+                    site_name=_site_name(str(item["url"])),
+                    published=str(item["published"]) if item.get("published") else None,
+                )
+            )
+        return WebSearchResponse(
+            query=query,
+            provider_id=self.id,
+            provider_label=self.label,
+            results=results[:max_results],
+            took_ms=int((time.monotonic() - started) * 1000),
+        )
+
+
+def _with_specstream_error_message(exc: IntegrationHttpError) -> IntegrationHttpError:
+    """Swap the raw SpecStream error body for its ``error.message``, keeping status and retry details."""
+    try:
+        body = json.loads(exc.response_body)
+    except ValueError:
+        return exc
+    error = body.get("error") if isinstance(body, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(message, str) or not message.strip():
+        return exc
+    return IntegrationHttpError(
+        str(exc),
+        provider=exc.provider,
+        error_kind=exc.error_kind,
+        status_code=exc.status_code,
+        response_body=message.strip(),
+        retry_after_seconds=exc.retry_after_seconds,
+        attempts=exc.attempts,
+        correlation_id=exc.correlation_id,
+    )
+
+
 class SearxngSearchProvider(WebSearchProvider):
     id = "searxng"
     label = "SearXNG"
@@ -814,6 +915,7 @@ def create_default_web_search_registry(
         TavilySearchProvider(tavily_api_key_resolver),
         BraveSearchProvider(),
         KeenableSearchProvider(),
+        SpecStreamSearchProvider(),
         SearxngSearchProvider(),
         DuckDuckGoLiteSearchProvider(),
         BingRssSearchProvider(),

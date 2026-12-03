@@ -61,7 +61,20 @@ describe("web search setup", () => {
     });
   });
 
-  it.each(["tavily", "brave"])("still requires credentials for %s", async (provider) => {
+  it.each([
+    { key_ref: "env:SPECSTREAM_API_KEY" },
+    { api_key: "test-key" },
+  ])("routes a SpecStream key to api_keys.specstream without overwriting Tavily", async (credential) => {
+    queryRawUnsafe.mockResolvedValueOnce([{ value: { api_keys: { tavily: "env:TAVILY_API_KEY" } } }]);
+    const response = await POST(request({ provider: "specstream", ...credential }));
+    expect(response.status).toBe(200);
+    expect(savedConfig().api_keys).toEqual({
+      tavily: "env:TAVILY_API_KEY", specstream: Object.values(credential)[0],
+    });
+    expect(savedConfig().web_search).toMatchObject({ provider: "specstream" });
+  });
+
+  it.each(["tavily", "brave", "specstream"])("still requires credentials for %s", async (provider) => {
     const response = await POST(request({ provider }));
     expect(response.status).toBe(400);
     expect(queryRawUnsafe).not.toHaveBeenCalled();
