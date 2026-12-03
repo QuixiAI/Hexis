@@ -27,9 +27,10 @@ in this order:
 1. `tavily` when `TAVILY_API_KEY` or `api_keys.tavily` is configured.
 2. `brave` when `BRAVE_SEARCH_API_KEY` or `api_keys.brave_search` is configured.
 3. `keenable` when `KEENABLE_API_KEY` or `api_keys.keenable` is configured.
-4. `searxng` when `SEARXNG_URL` or `web_search.searxng_url` is configured.
-5. `duckduckgo_lite`, keyless fallback.
-6. `bing_rss`, keyless secondary fallback.
+4. `specstream` when `SPECSTREAM_API_KEY` or `api_keys.specstream` is configured.
+5. `searxng` when `SEARXNG_URL` or `web_search.searxng_url` is configured.
+6. `duckduckgo_lite`, keyless fallback.
+7. `bing_rss`, keyless secondary fallback.
 
 Choose a provider explicitly:
 
@@ -50,6 +51,18 @@ hexis tools web-search set-provider keenable
 # optional, for higher rate limits:
 hexis tools set-api-key keenable env:KEENABLE_API_KEY
 ```
+
+## SpecStream
+
+SpecStream needs an API key. With a key it joins automatic selection after
+Keenable; select it explicitly to use it ahead of the others.
+
+```bash
+hexis tools set-api-key specstream env:SPECSTREAM_API_KEY
+hexis tools web-search set-provider specstream
+```
+
+Get a key at [specstream.ai](https://specstream.ai). Searches use the fast tier.
 
 ## Brave Search
 
