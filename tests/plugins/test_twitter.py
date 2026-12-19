@@ -18,6 +18,11 @@ from plugins.installed.twitter.tools import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolate_search_provider(monkeypatch):
+    monkeypatch.delenv("HEXIS_TWITTER_SEARCH_PROVIDER", raising=False)
+
+
 def _make_context():
     registry = MagicMock()
     registry.pool = MagicMock()
