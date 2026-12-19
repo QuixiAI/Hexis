@@ -18,6 +18,11 @@ from plugins.installed.twitter.tools import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolate_search_provider(monkeypatch):
+    monkeypatch.delenv("HEXIS_TWITTER_SEARCH_PROVIDER", raising=False)
+
+
 def _make_context():
     registry = MagicMock()
     registry.pool = MagicMock()
@@ -577,3 +582,49 @@ class TestTwittrapiResponseValidation:
         assert not result.success
         assert "TwittrAPI: skipped (no API key)" in result.error
         assert request.await_count == 1
+
+@pytest.mark.asyncio
+async def test_advanced_search_uses_selected_origin_and_native_metrics(monkeypatch):
+    monkeypatch.setenv("HEXIS_TWITTER_SEARCH_PROVIDER", "blipbird")
+    handler = SearchTwitterHandler()
+    handler._search_fxtwitter = AsyncMock(return_value=[])
+    tweet = {"id": "2", "text": "news", "author": {"userName": "alice"},
+             "createdAt": "today", "likeCount": 5, "replyCount": 2, "retweetCount": 3}
+    with (
+        patch("plugins.installed.twitter.tools.resolve_api_key", new_callable=AsyncMock, return_value="new") as key,
+        patch("plugins.installed.twitter.tools.request_json", new_callable=AsyncMock,
+              return_value={"tweets": [tweet, tweet]}) as request,
+    ):
+        result = await handler.execute({"query": "a & b", "max_results": 1}, _make_context())
+    assert key.await_args.kwargs["env_names"] == ("BLIPBIRD_API_KEY",)
+    assert key.await_args.kwargs["config_key"] == "blipbird"
+    assert request.await_args.args[2] == "https://api.blipbird.com/twitter/tweet/advanced_search"
+    assert request.await_args.kwargs["headers"]["X-API-Key"] == "new"
+    assert request.await_args.kwargs["params"] == {"query": "a & b", "queryType": "Latest"}
+    assert result.output["provider"] == "blipbird"
+    assert result.output["count"] == 1
+    item = result.output["tweets"][0]
+    assert (item["author"], item["created_at"]) == ("alice", "today")
+    assert item["metrics"] == {"likes": 5, "retweets": 3, "replies": 2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", [None, "new"])
+async def test_missing_or_failed_tier_two_keeps_xquik_fallback(monkeypatch, key):
+    monkeypatch.setenv("HEXIS_TWITTER_SEARCH_PROVIDER", "blipbird")
+    handler = SearchTwitterHandler()
+    handler._search_fxtwitter = AsyncMock(return_value=[])
+    handler._search_xquik = AsyncMock(return_value=[{"id": "3", "text": "fallback"}])
+
+    async def resolve(context, *, config_key, **kwargs):
+        assert config_key != "twitterapi_io"
+        return {"blipbird": key, "xquik": "other"}.get(config_key)
+
+    with (
+        patch("plugins.installed.twitter.tools.resolve_api_key", side_effect=resolve),
+        patch("plugins.installed.twitter.tools.request_json", new_callable=AsyncMock,
+              return_value={"status": "error", "tweets": []}) as request,
+    ):
+        result = await handler.execute({"query": "news"}, _make_context())
+    assert result.output["provider"] == "xquik"
+    assert request.await_count == int(bool(key))

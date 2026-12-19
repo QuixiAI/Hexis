@@ -2,7 +2,7 @@
 
 Implements a multi-tier fallback strategy:
 1) FxTwitter (free, unauthenticated)
-2) TwitterAPI.io (if key configured)
+2) TwitterAPI.io or Blipbird (if selected and configured)
 3) Xquik (if key configured)
 4) TwittrAPI (if key configured)
 5) Official X API v2 (if bearer token configured)
@@ -12,6 +12,7 @@ Implements a multi-tier fallback strategy:
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any, Callable
 
 from core.integration_reliability import request_json
@@ -73,7 +74,7 @@ class SearchTwitterHandler(ToolHandler):
             name="twitter_search",
             description=(
                 "Search Twitter/X for recent tweets matching a query. "
-                "Uses automatic fallback across FxTwitter, TwitterAPI.io, Xquik, "
+                "Uses automatic fallback across FxTwitter, the configured advanced search API, Xquik, "
                 "TwittrAPI, official X API, and xAI Search when keys are available."
             ),
             parameters={
@@ -121,11 +122,14 @@ class SearchTwitterHandler(ToolHandler):
             logger.warning("FxTwitter search failed: %s", e)
             attempts.append(f"FxTwitter: {e}")
 
-        # Tier 2: TwitterAPI.io
+        # Keep the existing tier order and bind each secret to its own host.
+        use_blipbird = os.getenv("HEXIS_TWITTER_SEARCH_PROVIDER", "").strip().lower() == "blipbird"
+        provider = "blipbird" if use_blipbird else "twitterapi_io"
+        label = "Blipbird" if use_blipbird else "TwitterAPI.io"
         twitterapi_key = await resolve_api_key(
             context,
-            config_key="twitterapi_io",
-            env_names=("TWITTERAPI_IO_API_KEY",),
+            config_key=provider,
+            env_names=("BLIPBIRD_API_KEY",) if use_blipbird else ("TWITTERAPI_IO_API_KEY",),
         )
         if twitterapi_key:
             try:
@@ -133,22 +137,23 @@ class SearchTwitterHandler(ToolHandler):
                     query,
                     max_results,
                     twitterapi_key,
+                    use_blipbird=use_blipbird,
                 )
                 if tweets:
                     return ToolResult.success_result(
                         {
                             "tweets": tweets,
                             "count": len(tweets),
-                            "provider": "twitterapi_io",
+                            "provider": provider,
                             "tier": 2,
                         },
-                        display_output=f"Found {len(tweets)} tweet(s) for '{query}' (TwitterAPI.io)",
+                        display_output=f"Found {len(tweets)} tweet(s) for '{query}' ({label})",
                     )
-                attempts.append("TwitterAPI.io: no results")
+                attempts.append(f"{label}: no results")
             except Exception as e:
-                attempts.append(f"TwitterAPI.io: {e}")
+                attempts.append(f"{label}: {e}")
         else:
-            attempts.append("TwitterAPI.io: skipped (no API key)")
+            attempts.append(f"{label}: skipped (no API key)")
 
         # Tier 3: Xquik
         xquik_key = await resolve_api_key(
@@ -291,19 +296,28 @@ class SearchTwitterHandler(ToolHandler):
         query: str,
         max_results: int,
         api_key: str,
+        *,
+        use_blipbird: bool = False,
     ) -> list[dict[str, Any]]:
+        base = "https://api.blipbird.com" if use_blipbird else _TWITTERAPI_IO_BASE
         # Endpoint format is kept flexible to tolerate provider-side schema changes.
         data = await request_json(
-            "twitterapi_io",
+            "blipbird" if use_blipbird else "twitterapi_io",
             "GET",
-            f"{_TWITTERAPI_IO_BASE}/twitter/tweet/advanced_search",
+            f"{base}/twitter/tweet/advanced_search",
             headers={"X-API-Key": api_key, "Accept": "application/json"},
-            params={"query": query, "limit": max_results},
+            params={"query": query, "queryType": "Latest"}
+            if use_blipbird else {"query": query, "limit": max_results},
             timeout=20.0,
             attempts=3,
             max_delay=10.0,
         )
 
+        if use_blipbird and (
+            not isinstance(data, dict) or data.get("status") == "error"
+            or not isinstance(data.get("tweets"), list)
+        ):
+            raise ValueError("Invalid advanced search response")
         candidates = (
             data.get("tweets") or data.get("results") or data.get("data") or []
             if isinstance(data, dict) else []
@@ -316,15 +330,16 @@ class SearchTwitterHandler(ToolHandler):
                 _tweet_dict(
                     tweet_id=t.get("id") or t.get("tweet_id"),
                     text=t.get("text", ""),
-                    author=user.get("username")
+                    author=user.get("userName")
+                    or user.get("username")
                     or user.get("screen_name")
                     or user.get("name", "unknown"),
-                    created_at=t.get("created_at"),
-                    likes=int(metrics.get("like_count") or t.get("likes") or 0),
+                    created_at=t.get("createdAt") or t.get("created_at"),
+                    likes=int(metrics.get("like_count") or t.get("likeCount") or t.get("likes") or 0),
                     retweets=int(
-                        metrics.get("retweet_count") or t.get("retweets") or 0
+                        metrics.get("retweet_count") or t.get("retweetCount") or t.get("retweets") or 0
                     ),
-                    replies=int(metrics.get("reply_count") or t.get("replies") or 0),
+                    replies=int(metrics.get("reply_count") or t.get("replyCount") or t.get("replies") or 0),
                 )
             )
         return tweets
