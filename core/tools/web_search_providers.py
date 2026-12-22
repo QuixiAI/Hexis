@@ -6,6 +6,7 @@ availability, keyless fallback, and result normalization belong here.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import os
@@ -448,6 +449,82 @@ class KeenableSearchProvider(WebSearchProvider):
         )
 
 
+class WebRouterSearchProvider(WebSearchProvider):
+    """WebRouter keyless web search (https://github.com/Nimbleway/webrouter).
+
+    Opt-in: it never joins the automatic chain and runs only when selected
+    explicitly (``provider: webrouter``). WebRouter is created with
+    ``use_environment=False``, so it reads no vendor API keys from the
+    environment and uses only its keyless providers, and with
+    ``data_apis=False``, so it returns plain web results.
+    """
+
+    id = "webrouter"
+    label = "WebRouter"
+    requires_credential = False
+    credential_hint = "Select provider 'webrouter' (no key needed; Python 3.11+)."
+    _TIMEOUT_SECONDS = 20.0
+
+    def is_available(self, config: ToolsConfig) -> bool:
+        return _configured_provider(config) == self.id
+
+    async def search(
+        self,
+        *,
+        query: str,
+        max_results: int,
+        config: ToolsConfig,
+    ) -> WebSearchResponse:
+        try:
+            import web_router
+        except ImportError:
+            raise WebSearchProviderError(
+                "WebRouter is not installed (it needs Python 3.11+). "
+                "Reinstall Hexis on Python 3.11 or newer, or choose another web search provider.",
+                ToolErrorType.MISSING_CONFIG,
+            ) from None
+
+        def _search() -> Any:
+            with web_router.WebRouter(use_environment=False) as router:
+                return router.search(
+                    query,
+                    max_results=max_results,
+                    timeout=self._TIMEOUT_SECONDS,
+                    data_apis=False,
+                )
+
+        started = time.monotonic()
+        try:
+            response = await asyncio.to_thread(_search)
+        except (web_router.DeadlineExceededError, web_router.BudgetExceededError):
+            raise WebSearchProviderError(
+                "WebRouter search timed out. Try again or choose another web search provider.",
+                ToolErrorType.TIMEOUT,
+            ) from None
+        except web_router.WebRouterError:
+            raise WebSearchProviderError(
+                "WebRouter search failed. Try again or choose another web search provider.",
+                ToolErrorType.EXECUTION_FAILED,
+            ) from None
+        results = [
+            WebSearchResult(
+                title=_clean_text(item.title),
+                url=item.url,
+                snippet=_clean_text(item.description or item.content)[:500],
+                site_name=_site_name(item.url),
+            )
+            for item in response.results
+            if item.url and item.url.startswith(("http://", "https://"))
+        ]
+        return WebSearchResponse(
+            query=query,
+            provider_id=self.id,
+            provider_label=self.label,
+            results=results[:max_results],
+            took_ms=int((time.monotonic() - started) * 1000),
+        )
+
+
 class SearxngSearchProvider(WebSearchProvider):
     id = "searxng"
     label = "SearXNG"
@@ -814,6 +891,7 @@ def create_default_web_search_registry(
         TavilySearchProvider(tavily_api_key_resolver),
         BraveSearchProvider(),
         KeenableSearchProvider(),
+        WebRouterSearchProvider(),
         SearxngSearchProvider(),
         DuckDuckGoLiteSearchProvider(),
         BingRssSearchProvider(),

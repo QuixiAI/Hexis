@@ -40,6 +40,12 @@ export const SEARCH_PROVIDERS = [
     hint: "Web search with no key required. Optionally provide KEENABLE_API_KEY for higher limits.",
   },
   {
+    id: "webrouter",
+    label: "WebRouter",
+    requires_credential: false,
+    hint: "Keyless web search that falls back across several services. No key needed.",
+  },
+  {
     id: "searxng",
     label: "SearXNG",
     requires_credential: false,

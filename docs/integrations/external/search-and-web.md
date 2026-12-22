@@ -51,6 +51,19 @@ hexis tools web-search set-provider keenable
 hexis tools set-api-key keenable env:KEENABLE_API_KEY
 ```
 
+## WebRouter
+
+[WebRouter](https://github.com/Nimbleway/webrouter) is a keyless web search
+that tries several services in a fixed order and moves to the next when one
+fails or returns nothing. In the pinned version (0.19.0) the order is Nimble,
+Tavily, You.com, Exa, Parallel and Keenable, so queries go to those services.
+It never joins automatic selection: it runs only when selected explicitly, and
+it reads no API keys from the environment. It needs Python 3.11 or newer.
+
+```bash
+hexis tools web-search set-provider webrouter
+```
+
 ## Brave Search
 
 ### Setup
