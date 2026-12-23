@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -129,6 +130,32 @@ async def test_missing_package_points_to_python_311(monkeypatch):
             query="q", max_results=3, config=SELECTED
         )
     assert raised.value.error_type == wsp.ToolErrorType.MISSING_CONFIG
+
+
+def test_status_is_unavailable_without_the_package(monkeypatch):
+    monkeypatch.setitem(sys.modules, "web_router", None)
+    statuses = wsp.create_default_web_search_registry().statuses(SELECTED)
+    status = next(s for s in statuses if s.id == "webrouter")
+    assert status.configured is True
+    assert status.available is False
+    assert "Python 3.11+" in status.reason
+
+
+async def test_wait_is_bounded_when_the_search_stalls(monkeypatch):
+    release = threading.Event()
+    _fake_router(monkeypatch)
+    monkeypatch.setattr(
+        web_router.WebRouter, "search", lambda self, query, **kwargs: release.wait(10)
+    )
+    monkeypatch.setattr(wsp.WebRouterSearchProvider, "_TIMEOUT_SECONDS", 0.05)
+    try:
+        with pytest.raises(wsp.WebSearchProviderError, match="timed out") as raised:
+            await wsp.WebRouterSearchProvider().search(
+                query="q", max_results=3, config=SELECTED
+            )
+    finally:
+        release.set()
+    assert raised.value.error_type == wsp.ToolErrorType.TIMEOUT
 
 
 async def test_explicit_selection_does_not_fall_back(monkeypatch):

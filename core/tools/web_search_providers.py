@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import importlib.util
 import logging
 import os
 import re
@@ -466,7 +467,11 @@ class WebRouterSearchProvider(WebSearchProvider):
     _TIMEOUT_SECONDS = 20.0
 
     def is_available(self, config: ToolsConfig) -> bool:
-        return _configured_provider(config) == self.id
+        # The package is only installed on Python 3.11+
+        return (
+            _configured_provider(config) == self.id
+            and importlib.util.find_spec("web_router") is not None
+        )
 
     async def search(
         self,
@@ -495,8 +500,15 @@ class WebRouterSearchProvider(WebSearchProvider):
 
         started = time.monotonic()
         try:
-            response = await asyncio.to_thread(_search)
-        except (web_router.DeadlineExceededError, web_router.BudgetExceededError):
+            # WebRouter checks its deadline between reads, so bound the wait here too
+            response = await asyncio.wait_for(
+                asyncio.to_thread(_search), timeout=self._TIMEOUT_SECONDS
+            )
+        except (
+            asyncio.TimeoutError,
+            web_router.DeadlineExceededError,
+            web_router.BudgetExceededError,
+        ):
             raise WebSearchProviderError(
                 "WebRouter search timed out. Try again or choose another web search provider.",
                 ToolErrorType.TIMEOUT,
