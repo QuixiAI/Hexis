@@ -501,7 +501,12 @@ class WebRouterSearchProvider(WebSearchProvider):
                 "WebRouter search timed out. Try again or choose another web search provider.",
                 ToolErrorType.TIMEOUT,
             ) from None
-        except web_router.WebRouterError:
+        except web_router.WebRouterError as exc:
+            if getattr(exc, "kind", None) == "rate_limit":
+                raise WebSearchProviderError(
+                    "WebRouter search was rate limited. Try again later or choose another web search provider.",
+                    ToolErrorType.RATE_LIMITED,
+                ) from None
             raise WebSearchProviderError(
                 "WebRouter search failed. Try again or choose another web search provider.",
                 ToolErrorType.EXECUTION_FAILED,

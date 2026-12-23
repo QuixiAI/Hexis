@@ -96,6 +96,17 @@ async def test_keyless_search_ignores_environment_keys(monkeypatch):
             wsp.ToolErrorType.TIMEOUT,
         ),
         (
+            web_router.AllProvidersFailedError(
+                "auto",
+                "backend said: secret detail",
+                {
+                    name: web_router.ProviderError(name, "429", kind="rate_limit")
+                    for name in ("nimble", "tavily")
+                },
+            ),
+            wsp.ToolErrorType.RATE_LIMITED,
+        ),
+        (
             web_router.WebRouterError("backend said: secret detail"),
             wsp.ToolErrorType.EXECUTION_FAILED,
         ),
