@@ -49,6 +49,14 @@ describe("web search setup", () => {
     });
   });
 
+  it("selects keyless WebRouter without a key field", async () => {
+    expect(searchConfigPlaceholder("webrouter")).toBe("No key needed");
+    const response = await POST(request({ provider: "webrouter", enable: true }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ provider: "webrouter", key_source: "none" });
+    expect(savedConfig()).toMatchObject({ api_keys: {}, web_search: { provider: "webrouter" } });
+  });
+
   it.each([
     { key_ref: "env:KEENABLE_API_KEY" },
     { api_key: "test-key" },
