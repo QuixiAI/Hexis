@@ -2,7 +2,7 @@
 
 Implements a multi-tier fallback strategy:
 1) FxTwitter (free, unauthenticated)
-2) TwitterAPI.io (if key configured)
+2) Xanguard (if key configured; replaces discontinued TwitterAPI.io)
 3) Xquik (if key configured)
 4) TwittrAPI (if key configured)
 5) Official X API v2 (if bearer token configured)
@@ -29,7 +29,7 @@ from core.tools.api_keys import resolve_api_key
 logger = logging.getLogger(__name__)
 
 _FXTWITTER_BASE = "https://api.fxtwitter.com"
-_TWITTERAPI_IO_BASE = "https://api.twitterapi.io"
+_XANGUARD_BASE = "https://api.xanguard.tech"
 _XQUIK_BASE = "https://xquik.com/api/v1"
 _XQUIK_API_CONTRACT = "2026-04-29"
 _TWITTRAPI_BASE = "https://api.twittrapi.com"
@@ -73,7 +73,7 @@ class SearchTwitterHandler(ToolHandler):
             name="twitter_search",
             description=(
                 "Search Twitter/X for recent tweets matching a query. "
-                "Uses automatic fallback across FxTwitter, TwitterAPI.io, Xquik, "
+                "Uses automatic fallback across FxTwitter, Xanguard, Xquik, "
                 "TwittrAPI, official X API, and xAI Search when keys are available."
             ),
             parameters={
@@ -121,34 +121,34 @@ class SearchTwitterHandler(ToolHandler):
             logger.warning("FxTwitter search failed: %s", e)
             attempts.append(f"FxTwitter: {e}")
 
-        # Tier 2: TwitterAPI.io
-        twitterapi_key = await resolve_api_key(
+        # Tier 2: Xanguard (replaces discontinued TwitterAPI.io, HTTP 410 since 19/12/2026)
+        xanguard_key = await resolve_api_key(
             context,
-            config_key="twitterapi_io",
-            env_names=("TWITTERAPI_IO_API_KEY",),
+            config_key="xanguard",
+            env_names=("XANGUARD_API_KEY", "TWITTERAPI_IO_API_KEY"),
         )
-        if twitterapi_key:
+        if xanguard_key:
             try:
-                tweets = await self._search_twitterapi_io(
+                tweets = await self._search_xanguard(
                     query,
                     max_results,
-                    twitterapi_key,
+                    xanguard_key,
                 )
                 if tweets:
                     return ToolResult.success_result(
                         {
                             "tweets": tweets,
                             "count": len(tweets),
-                            "provider": "twitterapi_io",
+                            "provider": "xanguard",
                             "tier": 2,
                         },
-                        display_output=f"Found {len(tweets)} tweet(s) for '{query}' (TwitterAPI.io)",
+                        display_output=f"Found {len(tweets)} tweet(s) for '{query}' (Xanguard)",
                     )
-                attempts.append("TwitterAPI.io: no results")
+                attempts.append("Xanguard: no results")
             except Exception as e:
-                attempts.append(f"TwitterAPI.io: {e}")
+                attempts.append(f"Xanguard: {e}")
         else:
-            attempts.append("TwitterAPI.io: skipped (no API key)")
+            attempts.append("Xanguard: skipped (no API key)")
 
         # Tier 3: Xquik
         xquik_key = await resolve_api_key(
@@ -286,19 +286,22 @@ class SearchTwitterHandler(ToolHandler):
             )
         return tweets
 
-    async def _search_twitterapi_io(
+    async def _search_xanguard(
         self,
         query: str,
         max_results: int,
         api_key: str,
     ) -> list[dict[str, Any]]:
-        # Endpoint format is kept flexible to tolerate provider-side schema changes.
         data = await request_json(
-            "twitterapi_io",
-            "GET",
-            f"{_TWITTERAPI_IO_BASE}/twitter/tweet/advanced_search",
-            headers={"X-API-Key": api_key, "Accept": "application/json"},
-            params={"query": query, "limit": max_results},
+            "xanguard",
+            "POST",
+            f"{_XANGUARD_BASE}/v1/search",
+            headers={
+                "X-API-Key": api_key,
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+            json_body={"query": query},
             timeout=20.0,
             attempts=3,
             max_delay=10.0,
@@ -310,21 +313,44 @@ class SearchTwitterHandler(ToolHandler):
         )
         tweets: list[dict[str, Any]] = []
         for t in candidates[:max_results]:
-            user = t.get("user") or t.get("author") or {}
+            user = t.get("author") or t.get("user") or {}
             metrics = t.get("metrics") or t.get("public_metrics") or {}
+            author_name = (
+                user.get("username")
+                or user.get("userName")
+                or user.get("screen_name")
+                or user.get("handle")
+                or user.get("name")
+                if isinstance(user, dict)
+                else str(user) if user else None
+            ) or t.get("author_handle") or "unknown"
             tweets.append(
                 _tweet_dict(
                     tweet_id=t.get("id") or t.get("tweet_id"),
                     text=t.get("text", ""),
-                    author=user.get("username")
-                    or user.get("screen_name")
-                    or user.get("name", "unknown"),
-                    created_at=t.get("created_at"),
-                    likes=int(metrics.get("like_count") or t.get("likes") or 0),
-                    retweets=int(
-                        metrics.get("retweet_count") or t.get("retweets") or 0
+                    author=author_name,
+                    created_at=t.get("created_at") or t.get("createdAt"),
+                    likes=int(
+                        metrics.get("like_count")
+                        or t.get("like_count")
+                        or t.get("likeCount")
+                        or t.get("likes")
+                        or 0
                     ),
-                    replies=int(metrics.get("reply_count") or t.get("replies") or 0),
+                    retweets=int(
+                        metrics.get("retweet_count")
+                        or t.get("retweet_count")
+                        or t.get("retweetCount")
+                        or t.get("retweets")
+                        or 0
+                    ),
+                    replies=int(
+                        metrics.get("reply_count")
+                        or t.get("reply_count")
+                        or t.get("replyCount")
+                        or t.get("replies")
+                        or 0
+                    ),
                 )
             )
         return tweets
