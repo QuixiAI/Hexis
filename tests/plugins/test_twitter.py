@@ -93,12 +93,12 @@ class TestTwitterNoAuthRequired:
         assert result.error_type != ToolErrorType.AUTH_FAILED
 
     @pytest.mark.asyncio
-    async def test_falls_back_to_twitterapi_io(self):
+    async def test_falls_back_to_xanguard(self):
         handler = SearchTwitterHandler()
         ctx = _make_context()
 
         handler._search_fxtwitter = AsyncMock(side_effect=RuntimeError("fx down"))
-        handler._search_twitterapi_io = AsyncMock(
+        handler._search_xanguard = AsyncMock(
             return_value=[
                 {
                     "id": "2",
@@ -117,8 +117,8 @@ class TestTwitterNoAuthRequired:
         async def _resolve_key(
             _context, *, explicit_resolver=None, config_key=None, env_names=()
         ):
-            if config_key == "twitterapi_io":
-                return "twapi-key"
+            if config_key == "xanguard":
+                return "xanguard-key"
             return None
 
         with (
@@ -131,13 +131,52 @@ class TestTwitterNoAuthRequired:
             result = await handler.execute({"query": "test"}, ctx)
 
         assert result.success
-        assert result.output["provider"] == "twitterapi_io"
+        assert result.output["provider"] == "xanguard"
         assert result.output["tier"] == 2
-        handler._search_twitterapi_io.assert_awaited_once()
+        handler._search_xanguard.assert_awaited_once()
         handler._search_xquik.assert_not_called()
         handler._search_twittrapi.assert_not_called()
         handler._search_x_api.assert_not_called()
         handler._search_xai.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_xanguard_request_and_response_mapping(self):
+        handler = SearchTwitterHandler()
+        payload = {
+            "tweets": [
+                {
+                    "id": "20",
+                    "text": "xanguard result",
+                    "created_at": "2027-01-02T00:00:00Z",
+                    "likes": 12,
+                    "retweets": 4,
+                    "replies": 2,
+                    "author": {"userName": "bob"},
+                }
+            ],
+            "has_next_page": False,
+        }
+
+        with patch(
+            "plugins.installed.twitter.tools.request_json",
+            AsyncMock(return_value=payload),
+        ) as request_json:
+            tweets = await handler._search_xanguard("solana", 10, "dt_test_key")
+
+        assert tweets == [
+            {
+                "id": "20",
+                "text": "xanguard result",
+                "author": "bob",
+                "created_at": "2027-01-02T00:00:00Z",
+                "metrics": {"likes": 12, "retweets": 4, "replies": 2},
+            }
+        ]
+        request_json.assert_awaited_once()
+        args, kwargs = request_json.await_args
+        assert args == ("xanguard", "POST", "https://api.xanguard.tech/v1/search")
+        assert kwargs["headers"]["X-API-Key"] == "dt_test_key"
+        assert kwargs["json_body"] == {"query": "solana"}
 
     @pytest.mark.asyncio
     async def test_falls_back_to_xquik(self):
@@ -145,7 +184,7 @@ class TestTwitterNoAuthRequired:
         ctx = _make_context()
 
         handler._search_fxtwitter = AsyncMock(side_effect=RuntimeError("fx down"))
-        handler._search_twitterapi_io = AsyncMock(return_value=[])
+        handler._search_xanguard = AsyncMock(return_value=[])
         handler._search_xquik = AsyncMock(
             return_value=[
                 {
@@ -164,8 +203,8 @@ class TestTwitterNoAuthRequired:
         async def _resolve_key(
             _context, *, explicit_resolver=None, config_key=None, env_names=()
         ):
-            if config_key == "twitterapi_io":
-                return "twapi-key"
+            if config_key == "xanguard":
+                return "xanguard-key"
             if config_key == "xquik":
                 return "xquik-key"
             return None
@@ -182,7 +221,7 @@ class TestTwitterNoAuthRequired:
         assert result.success
         assert result.output["provider"] == "xquik"
         assert result.output["tier"] == 3
-        handler._search_twitterapi_io.assert_awaited_once()
+        handler._search_xanguard.assert_awaited_once()
         handler._search_xquik.assert_awaited_once()
         handler._search_twittrapi.assert_not_called()
         handler._search_x_api.assert_not_called()
@@ -238,7 +277,7 @@ class TestTwitterNoAuthRequired:
         ctx = _make_context()
 
         handler._search_fxtwitter = AsyncMock(side_effect=RuntimeError("fx down"))
-        handler._search_twitterapi_io = AsyncMock(return_value=[])
+        handler._search_xanguard = AsyncMock(return_value=[])
         handler._search_xquik = AsyncMock(return_value=[])
         handler._search_twittrapi = AsyncMock(
             return_value=[
@@ -273,7 +312,7 @@ class TestTwitterNoAuthRequired:
         assert result.success
         assert result.output["provider"] == "twittrapi"
         assert result.output["tier"] == 4
-        handler._search_twitterapi_io.assert_not_called()
+        handler._search_xanguard.assert_not_called()
         handler._search_xquik.assert_not_called()
         handler._search_twittrapi.assert_awaited_once()
         handler._search_x_api.assert_not_called()
@@ -357,7 +396,7 @@ class TestTwitterNoAuthRequired:
         ctx = _make_context()
 
         handler._search_fxtwitter = AsyncMock(side_effect=RuntimeError("fx down"))
-        handler._search_twitterapi_io = AsyncMock(return_value=[])
+        handler._search_xanguard = AsyncMock(return_value=[])
         handler._search_xquik = AsyncMock(return_value=[])
         handler._search_twittrapi = AsyncMock(return_value=[])
         handler._search_x_api = AsyncMock(return_value=[])
